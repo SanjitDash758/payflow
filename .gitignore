@@ -1,0 +1,10 @@
+# Environment 
+.env 
+_pycache_/
+
+# Personal Notes 
+notes.txt 
+Project Structure.txt
+temp_folders/
+
+
