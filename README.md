@@ -1,12 +1,12 @@
 # PayFlow — Fault-Tolerant Payment Processing & Recovery Engine
 
-**A reliability-focused backend system exploring payment processing, distributed job execution, and fault recovery.**
+**A reliability-focused backend engineering project exploring payment processing, distributed job execution, and failure recovery.**
 
-Built with **Python, FastAPI, PostgreSQL, and SQLAlchemy**, PayFlow explores how backend systems can maintain consistency and recover from failures involving concurrent workers, expired leases, duplicate events, and interrupted processing.
+Built with **Python, FastAPI, PostgreSQL, and SQLAlchemy**, PayFlow explores how backend systems maintain consistency and recover from failures involving concurrent workers, expired leases, duplicate events, and interrupted processing.
 
-The project focuses on backend engineering challenges beyond ordinary API development: transaction boundaries, concurrency control, worker ownership, event delivery guarantees, and failure recovery.
+Rather than focusing only on API development, this project investigates deeper backend engineering challenges: transaction boundaries, concurrency control, worker ownership, event delivery guarantees, and reliable failure recovery.
 
-> **Project focus:** Reliability engineering, backend architecture, and distributed systems fundamentals.
+> **Project focus:** Backend Engineering · Reliability Engineering · Distributed Systems · System Architecture
 
 ---
 
@@ -34,37 +34,37 @@ The project focuses on backend engineering challenges beyond ordinary API develo
 
 Payment processing systems must handle much more than successful requests.
 
-They need to remain consistent when requests are retried, workers crash, multiple processes compete for resources, database operations fail, or events are delivered more than once.
+They must remain consistent when clients retry requests, workers crash, multiple processes compete for resources, database operations fail, or events are delivered more than once.
 
-PayFlow explores these problems through a modular backend architecture.
+PayFlow explores these challenges through a modular backend architecture.
 
 The primary engineering objectives are:
 
 - Maintain consistency across payment operations.
-- Prevent duplicate payment execution through idempotency.
+- Prevent duplicate payment creation through idempotency.
 - Coordinate concurrent background workers safely.
-- Recover jobs after worker failures.
-- Prevent stale workers from modifying resources they no longer own.
+- Recover eligible jobs after worker failures.
+- Prevent stale workers from modifying database state using outdated ownership.
 - Persist business events reliably using the Transactional Outbox Pattern.
 - Handle duplicate event delivery through idempotent consumption.
-- Verify system behavior through integration and concurrency testing.
+- Validate system behavior through integration and concurrency testing.
 
 ## Core Features
 
-| Feature | Description |
-|---|---|
-| Payment workflow | Coordinates payment execution and related business operations. |
-| Idempotency | Prevents duplicate payment creation for repeated requests. |
-| Transaction management | Coordinates related database changes atomically. |
-| Background jobs | Supports asynchronous job processing. |
-| Concurrent job claiming | Uses PostgreSQL row-level locking and `SKIP LOCKED`. |
-| Lease-based ownership | Allows workers to hold and renew temporary job ownership. |
-| Fencing tokens | Protects against stale workers modifying newer ownership generations. |
-| Job recovery | Recovers eligible jobs after lease expiration. |
-| Transactional Outbox | Persists events alongside business-state changes. |
-| Idempotent consumers | Prevents duplicate event processing. |
-| Outbox maintenance | Finalizes expired events that have exhausted their attempts. |
-| Application lifecycle | Starts and stops the maintenance worker through FastAPI lifespan. |
+| Feature                 | Description                                                              |
+| ----------------------- | ------------------------------------------------------------------------ |
+| Payment workflow        | Coordinates payment execution and related business operations.           |
+| Idempotency             | Prevents duplicate payment creation for repeated requests.               |
+| Transaction management  | Coordinates related database changes atomically.                         |
+| Background jobs         | Supports asynchronous job processing.                                    |
+| Concurrent job claiming | Uses PostgreSQL row-level locking and `SKIP LOCKED`.                     |
+| Lease-based ownership   | Gives workers temporary ownership of jobs.                               |
+| Fencing tokens          | Protects database state transitions against stale ownership generations. |
+| Job recovery            | Recovers eligible jobs after lease expiration.                           |
+| Transactional Outbox    | Persists events alongside business-state changes.                        |
+| Idempotent consumers    | Prevents duplicate event processing.                                     |
+| Outbox maintenance      | Finalizes expired events that have exhausted their attempts.             |
+| Application lifecycle   | Manages the maintenance worker through FastAPI lifespan.                 |
 
 ## Architecture
 
@@ -81,14 +81,21 @@ flowchart TD
     E --> F[(PostgreSQL)]
     D --> G[Outbox Repository]
     G --> F
+
     F --> H[Outbox Events]
-    H --> I[Future Publisher Integration]
-    I --> J[Event Consumer]
-    J --> K[Deduplication]
-    K --> F
+
+    H -. Future integration .-> I[Production Publisher]
+    I -. Future integration .-> J[External Message Broker]
+    J -. Future integration .-> K[Event Consumer]
+    K --> L[Consumer Deduplication]
+    L --> F
+
+    M[Outbox Maintenance Worker] --> F
 ```
 
-**Note:** The production publisher and external message broker integration are not yet implemented. The publisher is intentionally disabled in the current application.
+**Implementation boundary:** Payment processing, Outbox persistence, consumer logic, and Outbox maintenance are implemented. The production publisher and external message broker integration are not yet implemented. The publisher is intentionally disabled in the current application.
+
+The consumer implementation is available for integration testing, but the complete external broker-to-consumer delivery path remains future work.
 
 ### Background job lifecycle
 
@@ -107,7 +114,7 @@ stateDiagram-v2
 
 A worker receives temporary ownership when it claims a job.
 
-The ownership is protected through:
+Ownership is represented through:
 
 - `locked_by`
 - `locked_at`
@@ -116,7 +123,9 @@ The ownership is protected through:
 
 When a lease expires, another worker can recover the job and receive a new fencing token.
 
-The previous worker's stale ownership is no longer valid for protected state transitions.
+Protected database updates validate the current ownership information and token. This prevents an outdated worker from successfully performing those protected state transitions.
+
+Fencing-token protection applies to the database operations that validate the token. It does not automatically protect arbitrary external side effects unless the external system also participates in fencing or equivalent ownership validation.
 
 ## Engineering Concepts
 
@@ -126,6 +135,8 @@ Payment requests use idempotency keys.
 
 - Same key + same payload: return the existing result.
 - Same key + different payload: reject the request with an idempotency conflict.
+
+This allows clients to retry requests without unintentionally creating duplicate payment records.
 
 ### 2. Transaction Boundaries
 
@@ -137,7 +148,7 @@ This ensures that the business-state change and its corresponding event record a
 
 PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` is used to coordinate job claiming.
 
-This allows multiple workers to claim different eligible jobs without waiting for jobs already locked by other workers.
+Multiple workers can claim different eligible jobs without waiting for jobs already locked by other workers.
 
 ### 4. Lease-Based Ownership
 
@@ -149,7 +160,9 @@ Expired leases make jobs eligible for recovery, while active leases protect jobs
 
 Fencing tokens provide an ownership generation number.
 
-Every successful recovery advances the token. Database updates validate the current owner and token so stale workers cannot finalize jobs using outdated ownership.
+Every successful recovery advances the token. Protected database updates validate the current owner and token so stale workers cannot finalize jobs using outdated ownership information.
+
+For external systems, equivalent protection requires the external resource to validate fencing information as well.
 
 ### 6. Transactional Outbox Pattern
 
@@ -157,11 +170,13 @@ Outbox records are persisted in the same database transaction as the associated 
 
 This avoids relying on two independent writes to a database and an external message broker.
 
+A separate publisher is still required to deliver persisted events to an external broker. That integration is not currently implemented.
+
 ### 7. Idempotent Event Consumption
 
 Consumers use stable event identifiers and deduplication records to prevent duplicate business effects.
 
-The design supports at-least-once delivery rather than assuming exactly-once message delivery.
+The design assumes at-least-once delivery rather than relying on exactly-once message delivery.
 
 ### 8. Failure Recovery
 
@@ -179,18 +194,18 @@ The project includes recovery mechanisms for:
 
 ## Technology Stack
 
-| Technology | Purpose |
-|---|---|
-| Python | Backend implementation |
-| FastAPI | API framework |
-| PostgreSQL | Relational database |
-| SQLAlchemy | ORM and database operations |
-| Psycopg | PostgreSQL driver |
+| Technology        | Purpose                         |
+| ----------------- | ------------------------------- |
+| Python            | Backend implementation          |
+| FastAPI           | API framework                   |
+| PostgreSQL        | Relational database             |
+| SQLAlchemy        | ORM and database operations     |
+| Psycopg           | PostgreSQL driver               |
 | Pydantic Settings | Environment-based configuration |
-| Alembic | Database schema migrations |
-| Pytest | Automated testing |
-| HTTPX | HTTP testing support |
-| Uvicorn | ASGI application server |
+| Alembic           | Database schema migrations      |
+| Pytest            | Automated testing               |
+| HTTPX             | HTTP testing support            |
+| Uvicorn           | ASGI application server         |
 
 ## Reliability and Failure Handling
 
@@ -198,17 +213,17 @@ Reliability is a central design consideration in PayFlow.
 
 The project explores the following failure scenarios:
 
-| Failure scenario | Engineering mechanism |
-|---|---|
-| Client retries a payment request | Idempotency |
-| Multiple workers claim jobs | Row-level locking and `SKIP LOCKED` |
-| Worker crashes during processing | Lease expiration and recovery |
-| Old worker resumes execution | Fencing-token validation |
-| Database transaction fails | Rollback |
-| Event is delivered more than once | Consumer deduplication |
-| Publisher acknowledgment is lost | Retry and idempotent consumption |
-| Outbox event exhausts attempts | Maintenance finalization |
-| Application shuts down | Worker stop signal and thread joining |
+| Failure scenario                  | Engineering mechanism                         |
+| --------------------------------- | --------------------------------------------- |
+| Client retries a payment request  | Idempotency                                   |
+| Multiple workers claim jobs       | Row-level locking and `SKIP LOCKED`           |
+| Worker crashes during processing  | Lease expiration and recovery                 |
+| Old worker resumes execution      | Fencing-token validation on protected updates |
+| Database transaction fails        | Transaction rollback                          |
+| Event is delivered more than once | Consumer deduplication                        |
+| Publisher acknowledgment is lost  | Retry and idempotent consumption              |
+| Outbox event exhausts attempts    | Maintenance finalization                      |
+| Application shuts down            | Worker stop signal and thread joining         |
 
 ## Testing
 
@@ -229,6 +244,16 @@ Testing areas include:
 - Concurrent maintenance workers.
 - Database rollback behavior.
 - FastAPI application lifecycle.
+
+### Last recorded test result
+
+**December 27, 2026**
+
+```text
+36 passed, 1 warning in 8.19s
+```
+
+This is a historical test result, not a guarantee about the current repository state. Run the test suite again to verify subsequent changes.
 
 ### Run the complete test suite
 
@@ -252,7 +277,9 @@ python -m pytest tests/test_job_recovery.py -v -s
 
 Integration tests require a dedicated PostgreSQL test database configured through `PAYFLOW_TEST_DATABASE_URL`.
 
-**Important:** Some test fixtures delete existing records from database tables. Never configure the test database URL to point to production or a database containing data you need to preserve. Run tests that share database tables serially.
+**Important:** Some test fixtures delete existing records from database tables. Never configure the test database URL to point to production or a database containing data you need to preserve.
+
+Run tests that share database tables serially to avoid interference.
 
 ## Project Structure
 
@@ -346,17 +373,17 @@ uvicorn app.main:app --reload
 
 The application will be available at:
 
-- API: http://127.0.0.1:8000
-- Swagger UI: http://127.0.0.1:8000/docs
-- ReDoc: http://127.0.0.1:8000/redoc
+- API: [http://127.0.0.1:8000](http://127.0.0.1:8000)
+- Swagger UI: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- ReDoc: [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc)
 
 ## Database Configuration
 
 PayFlow uses Pydantic Settings to load the application database URL.
 
-| Variable | Purpose |
-|---|---|
-| `DATABASE_URL` | Application PostgreSQL connection |
+| Variable                    | Purpose                                       |
+| --------------------------- | --------------------------------------------- |
+| `DATABASE_URL`              | Application PostgreSQL connection             |
 | `PAYFLOW_TEST_DATABASE_URL` | Dedicated PostgreSQL test database connection |
 
 Example test configuration:
@@ -367,6 +394,30 @@ PAYFLOW_TEST_DATABASE_URL=postgresql+psycopg://username:password@localhost:5432/
 
 Keep credentials and secrets in environment variables. Never commit real credentials to GitHub.
 
+## Database Migrations
+
+PayFlow uses Alembic to manage database schema changes.
+
+After configuring the application database connection, apply the available migrations with:
+
+```bash
+alembic upgrade head
+```
+
+To inspect the current migration revision:
+
+```bash
+alembic current
+```
+
+To view migration history:
+
+```bash
+alembic history
+```
+
+Database migrations should be reviewed and tested before being applied to any shared or production database.
+
 ## Engineering Decisions
 
 Important design principles explored throughout this project:
@@ -374,7 +425,7 @@ Important design principles explored throughout this project:
 1. **Separation of concerns:** Workflow coordination, business logic, persistence, and background processing have distinct responsibilities.
 2. **Explicit transaction ownership:** Repositories do not independently commit business transactions.
 3. **Concurrency safety:** Database locking and conditional updates protect shared state.
-4. **Stale-worker protection:** Ownership validation and fencing tokens prevent outdated workers from finalizing work.
+4. **Stale-worker protection:** Ownership validation and fencing tokens prevent outdated workers from finalizing protected work.
 5. **At-least-once delivery:** Duplicate delivery is expected and handled through consumer idempotency.
 6. **Failure visibility:** Errors and failed operations should be observable rather than silently ignored.
 7. **Recovery-oriented design:** Failures should leave the system in a state that can be safely inspected and recovered.
@@ -418,7 +469,7 @@ Current limitations include:
 
 ## Project Status
 
-PayFlow is an ongoing backend engineering project focused on reliability, payment automation, and distributed systems.
+PayFlow is an ongoing backend engineering project focused on payment automation, reliability, and distributed systems.
 
 **Built with Python, FastAPI, and PostgreSQL.**
 
