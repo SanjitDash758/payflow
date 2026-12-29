@@ -1,4 +1,4 @@
-
+import secrets
 from argon2 import PasswordHasher
 from argon2.exceptions import (
     InvalidHashError,
@@ -6,8 +6,17 @@ from argon2.exceptions import (
     VerifyMismatchError,
 )
 
-
 _password_hasher = PasswordHasher()
+
+# Generated once per application process using the same Argon2 parameters.
+_DUMMY_PASSWORD_HASH = _password_hasher.hash(
+    secrets.token_urlsafe(32)
+)
+
+
+def verify_dummy_password(password: str) -> None:
+    """Perform Argon2 verification when an account does not exist."""
+    verify_password(password, _DUMMY_PASSWORD_HASH)
 
 
 def hash_password(password: str) -> str:

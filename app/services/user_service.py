@@ -3,6 +3,11 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
+from app.core.security import (
+    hash_password,
+    verify_password,
+    verify_dummy_password,
+)
 
 
 class UserAlreadyExistsError(Exception):
@@ -66,3 +71,21 @@ class UserService:
                     ) from exc
 
             raise
+    def authenticate_user(self, email: str, password: str) -> User | None:
+        normalized_email = email.strip().lower()
+
+        user = self.user_repository.get_by_email(normalized_email)
+
+        if user is None:
+            verify_dummy_password(password)
+            return None
+
+        password_is_valid = verify_password(
+            password,
+            user.password_hash,
+        )
+
+        if not password_is_valid or not user.is_active:
+            return None
+
+        return user

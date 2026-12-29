@@ -1,6 +1,4 @@
-
 from fastapi.testclient import TestClient
-
 from app.main import app
 from app.core.database import get_db
 from app.workflows.payment_workflow import PaymentWorkflow
@@ -35,3 +33,4 @@ def test_unauthenticated_user_can_trigger_payment_processing(monkeypatch):
 
     assert response.status_code == 200
     assert workflow_calls == [123]
+

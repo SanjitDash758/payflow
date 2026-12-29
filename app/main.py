@@ -11,6 +11,7 @@ from app.core.exceptions import (
     IdempotencyConflictError,
 )
 from app.workers.outbox_maintenance_worker import OutboxMaintenanceWorker
+from app.api.routes.auth import router as auth_router
 
 logger = logging.getLogger(__name__)
 
@@ -113,3 +114,4 @@ async def idempotency_conflict_handler(
 
 app.include_router(health_router)
 app.include_router(payments_router)
+app.include_router(auth_router)
