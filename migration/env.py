@@ -9,6 +9,8 @@ from app.models import (
     job,
     payment,
     transaction,
+    user,
+    processed_event,
     OutboxEvent,
 )
 # this is the Alembic Config object, which provides

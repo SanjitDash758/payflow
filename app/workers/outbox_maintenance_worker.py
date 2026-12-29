@@ -1,11 +1,8 @@
-
 import logging
 import threading
 import time
 from typing import Callable
-
 from sqlalchemy.orm import Session
-
 from app.core.database import SessionLocal
 from app.repositories.outbox_repository import OutboxRepository
 
